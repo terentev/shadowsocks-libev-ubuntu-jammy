@@ -74,6 +74,11 @@
 #define EWOULDBLOCK EAGAIN
 #endif
 
+#if defined(__linux__) && defined(MODULE_TUNNEL) && defined(HAVE_RECVMMSG) && defined(HAVE_SENDMMSG)
+#define TUNNEL_UDP_BATCH_SIZE 32
+static buffer_t tunnel_reply_buffers[TUNNEL_UDP_BATCH_SIZE];
+#endif
+
 static void server_recv_cb(EV_P_ ev_io *w, int revents);
 static void remote_recv_cb(EV_P_ ev_io *w, int revents);
 static void remote_timeout_cb(EV_P_ ev_timer *watcher, int revents);
@@ -766,6 +771,147 @@ void convert_ipv4_mapped_ipv6(struct sockaddr_storage* addr) {
     }
 }
 
+#ifdef MODULE_LOCAL
+static int
+decode_remote_response(server_ctx_t *server_ctx, buffer_t *buf,
+                       struct sockaddr_storage *src_addr, struct sockaddr_storage *dst_addr)
+{
+    if (server_ctx->crypto->decrypt_all(buf, server_ctx->crypto->cipher, buf_size)) {
+        LOGE("failed to handshake with %s: %s",
+             get_addr_str((struct sockaddr *)src_addr, false), "suspicious UDP packet");
+        return 0;
+    }
+
+    int len = parse_udprelay_header(buf->data, buf->len, NULL, NULL, dst_addr);
+#ifdef MODULE_REDIR
+    if (dst_addr->ss_family != AF_INET && dst_addr->ss_family != AF_INET6) {
+        LOGI("[udp] ss-redir does not support domain name");
+        return 0;
+    }
+#endif
+    if (len == 0) {
+        LOGE("[udp] error in parse header");
+    }
+    return len;
+}
+#endif
+
+#ifdef TUNNEL_UDP_BATCH_SIZE
+/* All UDP watchers in ss-tunnel run on the same event loop. */
+static int
+receive_tunnel_replies(EV_P_ remote_ctx_t *remote_ctx)
+{
+    static int recvmmsg_supported = 1;
+    static int sendmmsg_supported = 1;
+    if (!recvmmsg_supported) {
+        return 0;
+    }
+
+    struct sockaddr_storage sources[TUNNEL_UDP_BATCH_SIZE];
+    struct iovec recv_iov[TUNNEL_UDP_BATCH_SIZE];
+    struct mmsghdr received[TUNNEL_UDP_BATCH_SIZE];
+    for (int i = 0; i < TUNNEL_UDP_BATCH_SIZE; i++) {
+        buffer_t *buf = &tunnel_reply_buffers[i];
+        if (buf->data == NULL) {
+            balloc(buf, buf_size);
+        } else if (buf->capacity < (size_t)buf_size) {
+            brealloc(buf, buf_size, buf_size);
+        }
+        recv_iov[i] = (struct iovec){ .iov_base = buf->data, .iov_len = buf_size };
+        received[i] = (struct mmsghdr){ .msg_hdr = {
+            .msg_name = &sources[i], .msg_namelen = sizeof(sources[i]),
+            .msg_iov = &recv_iov[i], .msg_iovlen = 1
+        } };
+    }
+
+    int count = recvmmsg(remote_ctx->fd, received, TUNNEL_UDP_BATCH_SIZE, MSG_DONTWAIT, NULL);
+    if (count < 0) {
+        if (errno == ENOSYS) {
+            recvmmsg_supported = 0;
+            return 0;
+        }
+        if (errno != EAGAIN && errno != EINTR) {
+            ERROR("[udp] remote_recv_recvmmsg");
+        }
+        return 1;
+    }
+
+    server_ctx_t *server_ctx = remote_ctx->server_ctx;
+    struct sockaddr *client_addr = (struct sockaddr *)&remote_ctx->src_addr;
+    socklen_t client_addr_len = get_sockaddr_len(client_addr);
+    struct iovec send_iov[TUNNEL_UDP_BATCH_SIZE];
+    struct mmsghdr replies[TUNNEL_UDP_BATCH_SIZE];
+    int reply_count = 0;
+    for (int i = 0; i < count; i++) {
+        buffer_t *buf = &tunnel_reply_buffers[i];
+        if (received[i].msg_hdr.msg_flags & MSG_TRUNC) {
+            continue;
+        }
+        if (verbose) {
+            LOGI("[udp] remote receive a packet");
+        }
+        buf->len = received[i].msg_len;
+        if (verbose && buf->len > (size_t)packet_size) {
+            LOGI("[udp] remote_recv_recvmmsg fragmentation, MTU at least be: " SSIZE_FMT,
+                 (ssize_t)(buf->len + PACKET_HEADER_SIZE));
+        }
+        int len = decode_remote_response(server_ctx, buf, &sources[i], NULL);
+        if (len == 0) {
+            continue;
+        }
+
+        buf->len -= len;
+        memmove(buf->data, buf->data + len, buf->len);
+        if (verbose && buf->len > (size_t)packet_size) {
+            LOGI("[udp] remote_recv_sendmmsg fragmentation, MTU at least be: " SSIZE_FMT,
+                 (ssize_t)(buf->len + PACKET_HEADER_SIZE));
+        }
+        send_iov[reply_count] = (struct iovec){ .iov_base = buf->data, .iov_len = buf->len };
+        replies[reply_count] = (struct mmsghdr){ .msg_hdr = {
+            .msg_name = client_addr, .msg_namelen = client_addr_len,
+            .msg_iov = &send_iov[reply_count], .msg_iovlen = 1
+        } };
+        reply_count++;
+    }
+
+    int sent = 0;
+    int refresh_timer = 0;
+    if (reply_count > 0 && sendmmsg_supported) {
+        sent = sendmmsg(server_ctx->fd, replies, reply_count, MSG_DONTWAIT);
+        if (sent > 0) {
+            refresh_timer = 1;
+        } else if (sent < 0 && errno == EAGAIN) {
+            /* Drop on backpressure, as in the single-packet relay. */
+            sent = reply_count;
+            refresh_timer = 1;
+        } else if (sent < 0 && errno == ENOSYS) {
+            sendmmsg_supported = 0;
+        }
+    }
+    /* Retry only the unsent suffix, so a bad datagram cannot block the rest. */
+    for (int i = max(sent, 0); i < reply_count; i++) {
+        ssize_t n = sendto(server_ctx->fd, send_iov[i].iov_base, send_iov[i].iov_len,
+                           MSG_DONTWAIT, client_addr, client_addr_len);
+        if (n >= 0 || errno == EAGAIN) {
+            refresh_timer = 1;
+        } else {
+            ERROR("[udp] remote_recv_sendto");
+        }
+    }
+    if (refresh_timer) {
+        ev_timer_again(EV_A_ &remote_ctx->watcher);
+    }
+
+    /* Slots the kernel did not fill stay allocated for the next read. */
+    for (int i = 0; i < count; i++) {
+        buffer_t *buf = &tunnel_reply_buffers[i];
+        bfree(buf);
+        buf->data = NULL;
+    }
+    return 1;
+}
+#endif
+
 static void
 remote_recv_cb(EV_P_ ev_io *w, int revents)
 {
@@ -779,6 +925,12 @@ remote_recv_cb(EV_P_ ev_io *w, int revents)
         close_and_free_remote(EV_A_ remote_ctx);
         return;
     }
+
+#ifdef TUNNEL_UDP_BATCH_SIZE
+    if (receive_tunnel_replies(EV_A_ remote_ctx)) {
+        return;
+    }
+#endif
 
     if (verbose) {
         LOGI("[udp] remote receive a packet");
@@ -808,30 +960,15 @@ remote_recv_cb(EV_P_ ev_io *w, int revents)
     buf->len = r;
 
 #ifdef MODULE_LOCAL
-    int err = server_ctx->crypto->decrypt_all(buf, server_ctx->crypto->cipher, buf_size);
-    if (err) {
-        LOGE("failed to handshake with %s: %s",
-                get_addr_str((struct sockaddr *)&src_addr, false), "suspicious UDP packet");
-        // drop the packet silently
-        goto CLEAN_UP;
-    }
-
 #ifdef MODULE_REDIR
     struct sockaddr_storage dst_addr;
     memset(&dst_addr, 0, sizeof(struct sockaddr_storage));
-    int len = parse_udprelay_header(buf->data, buf->len, NULL, NULL, &dst_addr);
-
-    if (dst_addr.ss_family != AF_INET && dst_addr.ss_family != AF_INET6) {
-        LOGI("[udp] ss-redir does not support domain name");
-        goto CLEAN_UP;
-    }
+    int len = decode_remote_response(server_ctx, buf, &src_addr, &dst_addr);
 #else
-    int len = parse_udprelay_header(buf->data, buf->len, NULL, NULL, NULL);
+    int len = decode_remote_response(server_ctx, buf, &src_addr, NULL);
 #endif
 
     if (len == 0) {
-        // error when parsing header
-        LOGE("[udp] error in parse header");
         goto CLEAN_UP;
     }
 
@@ -1514,4 +1651,10 @@ free_udprelay()
         ss_free(server_ctx);
         server_ctx_list[server_num] = NULL;
     }
+#ifdef TUNNEL_UDP_BATCH_SIZE
+    for (int i = 0; i < TUNNEL_UDP_BATCH_SIZE; i++) {
+        bfree(&tunnel_reply_buffers[i]);
+        tunnel_reply_buffers[i].data = NULL;
+    }
+#endif
 }

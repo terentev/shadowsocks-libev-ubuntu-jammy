@@ -67,6 +67,8 @@ check_function_exists(setresuid HAVE_SETRESUID)
 check_function_exists(setreuid HAVE_SETREUID)
 check_function_exists(setrlimit HAVE_SETRLIMIT)
 check_function_exists(socket HAVE_SOCKET)
+check_symbol_exists(recvmmsg sys/socket.h HAVE_RECVMMSG)
+check_symbol_exists(sendmmsg sys/socket.h HAVE_SENDMMSG)
 
 check_include_files(stdint.h HAVE_STDINT_H)
 check_include_files(stdlib.h HAVE_STDLIB_H)
