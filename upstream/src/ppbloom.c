@@ -38,6 +38,9 @@ extern uint32_t murmurhash2(const void *buffer, int len, uint32_t seed);
 static unsigned char *ppbloom[2];
 static uint32_t bits, hashes;
 static size_t bytes;
+#ifdef SS_TUNNEL_BLOOM_FAST_INDEX
+static uint64_t bit_index_multiplier;
+#endif
 #else
 static struct bloom ppbloom[2];
 #endif
@@ -59,6 +62,9 @@ ppbloom_init(int n, double e)
     bits = shape.bits;
     bytes = shape.bytes;
     hashes = shape.hashes;
+#ifdef SS_TUNNEL_BLOOM_FAST_INDEX
+    bit_index_multiplier = UINT64_MAX / bits + UINT64_C(1);
+#endif
     bloom_free(&shape);
     for (int i = PING; i <= PONG; i++) {
         ppbloom[i] = ss_malloc(bytes);
@@ -105,6 +111,19 @@ ppbloom_hash(const void *buffer, int len)
     return (ppbloom_hash_t){ first, murmurhash2(buffer, len, first) };
 }
 
+static inline uint32_t
+ppbloom_bit_index(uint32_t value)
+{
+#ifdef SS_TUNNEL_BLOOM_FAST_INDEX
+    /* For a 32-bit dividend and divisor, the low product with the
+     * reciprocal yields the exact remainder via a multiply-high. */
+    uint64_t low_product = bit_index_multiplier * value;
+    return (uint32_t)(((unsigned __int128)low_product * bits) >> 64);
+#else
+    return value % bits;
+#endif
+}
+
 static int
 ppbloom_match(const unsigned char *filter, ppbloom_hash_t hash)
 {
@@ -113,7 +132,7 @@ ppbloom_match(const unsigned char *filter, ppbloom_hash_t hash)
 
     uint32_t value = hash.first;
     for (uint32_t i = 0; i < hashes; i++, value += hash.step) {
-        uint32_t bit = value % bits;
+        uint32_t bit = ppbloom_bit_index(value);
         if ((filter[bit >> 3] & (1U << (bit & 7))) == 0)
             return 0;
     }
@@ -136,7 +155,7 @@ ppbloom_add_hash(ppbloom_hash_t hash)
 
     uint32_t value = hash.first;
     for (uint32_t i = 0; i < hashes; i++, value += hash.step) {
-        uint32_t bit = value % bits;
+        uint32_t bit = ppbloom_bit_index(value);
         filter[bit >> 3] |= 1U << (bit & 7);
     }
     ppbloom_count_insert();

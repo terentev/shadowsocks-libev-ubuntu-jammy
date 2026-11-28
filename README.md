@@ -233,13 +233,14 @@ sh tools/prepare-asus-output-ip.sh
 
 Выведенный каталог содержит `original.rules`, `ipset.restore`, `apply.rules` и `rollback.rules` для отдельного замера. Перед таким замером сверяют `original.rules` с текущей цепочкой, создают набор через `ipset restore` и загружают `apply.rules` через `iptables-restore --noflush`. Для возврата исходных правил загружают `rollback.rules` тем же способом, затем удаляют набор. Выигрыш на реальном трафике пока не измерен.
 
-## Сборка v13 для Ubuntu 22.04 LTS arm64
+## Сборки v13 и v14 для Ubuntu 22.04 LTS arm64
 
 Эта серия собирается на базе `v12` для сравнения правок по одной. Установите `libssl3` для запуска готовых бинарников.
 
 | Сборка | Что добавлено | Дополнительный параметр CMake |
 |---|---|---|
 | [`v13`](versions/ss-tunnel-v13?raw=true) · [SHA-256](versions/ss-tunnel-v13.sha256?raw=true) | Один буфер из 21 случайного IV для одиночных запросов и пачек UDP с `chacha20-ietf` | `-DSS_TUNNEL_UDP_SHARED_IV_POOL=ON` |
+| [`v14`](versions/ss-tunnel-v14?raw=true) · [SHA-256](versions/ss-tunnel-v14.sha256?raw=true) | Точный расчёт битовых индексов Bloom-фильтров умножением с предвычисленным коэффициентом | `-DSS_TUNNEL_BLOOM_FAST_INDEX=ON` |
 
 Сохраните бинарник и его файл SHA-256 в одном каталоге.
 
