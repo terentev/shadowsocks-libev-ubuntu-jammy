@@ -59,7 +59,9 @@ typedef struct server_ctx {
     const struct sockaddr *remote_addr;
     int remote_addr_len;
 #ifdef MODULE_TUNNEL
-    ss_addr_t tunnel_addr;
+    char tunnel_header[MAX_ADDR_HEADER_SIZE];
+    size_t tunnel_header_len;
+    struct remote_ctx *last_remote;
 #endif
 #endif
 #ifdef MODULE_REMOTE

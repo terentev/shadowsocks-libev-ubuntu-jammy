@@ -369,8 +369,8 @@ aead_cipher_ctx_init(cipher_ctx_t *cipher_ctx, int method, int enc)
 #endif
 }
 
-void
-aead_ctx_init(cipher_t *cipher, cipher_ctx_t *cipher_ctx, int enc)
+static void
+aead_ctx_init_with_salt(cipher_t *cipher, cipher_ctx_t *cipher_ctx, int enc, const uint8_t *salt)
 {
     sodium_memzero(cipher_ctx, sizeof(cipher_ctx_t));
     cipher_ctx->cipher = cipher;
@@ -378,8 +378,18 @@ aead_ctx_init(cipher_t *cipher, cipher_ctx_t *cipher_ctx, int enc)
     aead_cipher_ctx_init(cipher_ctx, cipher->method, enc);
 
     if (enc) {
-        rand_bytes(cipher_ctx->salt, cipher->key_len);
+        if (salt == NULL) {
+            rand_bytes(cipher_ctx->salt, cipher->key_len);
+        } else {
+            memcpy(cipher_ctx->salt, salt, cipher->key_len);
+        }
     }
+}
+
+void
+aead_ctx_init(cipher_t *cipher, cipher_ctx_t *cipher_ctx, int enc)
+{
+    aead_ctx_init_with_salt(cipher, cipher_ctx, enc, NULL);
 }
 
 void
@@ -407,8 +417,14 @@ aead_ctx_release(cipher_ctx_t *cipher_ctx)
 int
 aead_encrypt_all(buffer_t *plaintext, cipher_t *cipher, size_t capacity)
 {
+    return aead_encrypt_all_with_salt(plaintext, cipher, capacity, NULL);
+}
+
+int
+aead_encrypt_all_with_salt(buffer_t *plaintext, cipher_t *cipher, size_t capacity, const uint8_t *salt)
+{
     cipher_ctx_t cipher_ctx;
-    aead_ctx_init(cipher, &cipher_ctx, 1);
+    aead_ctx_init_with_salt(cipher, &cipher_ctx, 1, salt);
 
     size_t salt_len = cipher->key_len;
     size_t tag_len  = cipher->tag_len;

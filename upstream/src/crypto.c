@@ -187,6 +187,7 @@ crypto_init(const char *password, const char *key, const char *method)
             crypto_t tmp     = {
                 .cipher      = cipher,
                 .encrypt_all = &aead_encrypt_all,
+                .encrypt_all_with_salt = &aead_encrypt_all_with_salt,
                 .decrypt_all = &aead_decrypt_all,
                 .encrypt     = &aead_encrypt,
                 .decrypt     = &aead_decrypt,

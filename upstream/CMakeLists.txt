@@ -10,6 +10,12 @@ project(${PROJECT_NAME} VERSION ${PROJECT_VERSION})
 
 include(GNUInstallDirs)
 
+set(SS_TUNNEL_UDP_STAGE "5" CACHE STRING "UDP optimization stage for ss-tunnel (3, 4, or 5)")
+set_property(CACHE SS_TUNNEL_UDP_STAGE PROPERTY STRINGS 3 4 5)
+if (NOT SS_TUNNEL_UDP_STAGE MATCHES "^[345]$")
+    message(FATAL_ERROR "SS_TUNNEL_UDP_STAGE must be 3, 4, or 5")
+endif ()
+
 # Compiler flags matching autotools
 # Note: -Werror is applied per-target in src/CMakeLists.txt to avoid
 # breaking bundled submodules (libcork, libipset, libbloom)
