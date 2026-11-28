@@ -12,6 +12,7 @@
 
 | Сборка | Изменения | Коммит исходников | Скачивание | Загрузка | Всего | Экономия CPU к исходной |
 |---|---|---|---:|---:|---:|---:|
+| [`v15`](versions/ss-tunnel-v15?raw=true) | `v14` с `sendto()` для одиночных UDP-датаграмм | [`5bed071`](https://github.com/terentev/shadowsocks-libev-ubuntu-jammy/commit/5bed0711e06b241270eb2659b7cecde984fa8200) | 26,98 | 27,41 | 27,11 | 29,6% |
 | [`v14`](versions/ss-tunnel-v14?raw=true) | `v13` с точным расчётом индекса Bloom-фильтра умножением | [`7ff82e9`](https://github.com/terentev/shadowsocks-libev-ubuntu-jammy/commit/7ff82e90accbbe7ddf67224044de4b057d5eb634) | 26,59 | 30,34 | 27,81 | 27,8% |
 | [`v13`](versions/ss-tunnel-v13?raw=true) | `v12` с общим пулом случайных IV для одиночных запросов и UDP-пачек | [`aa77baf`](https://github.com/terentev/shadowsocks-libev-ubuntu-jammy/commit/aa77baf03ce5bb1a7a0dd50a025039ee62407e0b) | 27,93 | 28,11 | 27,99 | 27,3% |
 | [`v12`](versions/ss-tunnel-v12?raw=true) | `v11` с OpenSSL 3 для UDP `chacha20-ietf`, переиспользованием хешей IV и пачками до 8 датаграмм | [`ffbf7f8`](https://github.com/terentev/shadowsocks-libev-ubuntu-jammy/commit/ffbf7f889389fe6af31b2991aeeb6fcf291c6311) | 28,14 | 28,28 | 28,18 | 26,8% |
@@ -259,6 +260,8 @@ chmod 0755 "ss-tunnel-$version"
 В первом Speedtest `v13` израсходовал 5,25 с CPU на скачивание 188 МБ и 2,53 с CPU на загрузку 90 МБ. Результат этого прогона внесён в таблицу расхода CPU.
 
 В первом Speedtest `v14` израсходовал 4,84 с CPU на скачивание 182 МБ и 2,64 с CPU на загрузку 87 МБ.
+
+В первом Speedtest `v15` израсходовал 6,80 с CPU на скачивание 252 МБ и 2,96 с CPU на загрузку 108 МБ.
 
 ## Сборка и установка из исходников
 
