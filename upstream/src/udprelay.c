@@ -1378,24 +1378,27 @@ tunnel_remote_for_client(EV_P_ server_ctx_t *server_ctx, struct sockaddr_storage
 
 #if SS_TUNNEL_UDP_STAGE >= 10
 static const uint8_t *
-tunnel_single_packet_iv(const crypto_t *crypto)
+tunnel_packet_ivs(const crypto_t *crypto, size_t count)
 {
-    if (crypto->encrypt_all_with_random != stream_encrypt_all_with_nonce ||
+    enum { pool_count = 21, iv_size = crypto_stream_chacha20_ietf_NONCEBYTES };
+    if (count == 0 || count > pool_count ||
+        crypto->encrypt_all_with_random != stream_encrypt_all_with_nonce ||
         crypto->udp_random_len != crypto_stream_chacha20_ietf_NONCEBYTES) {
         return NULL;
     }
 
     /* Refill with 21 whole IVs in one draw of at most 256 bytes. The single
-     * event loop consumes the pool only after daemonization. */
-    static uint8_t pool[21 * crypto_stream_chacha20_ietf_NONCEBYTES];
-    static size_t next = sizeof(pool);
-    if (next == sizeof(pool)) {
+     * event loop consumes the pool only after daemonization. Refill early
+     * when a request needs more contiguous IVs than remain in the pool. */
+    static uint8_t pool[pool_count * iv_size];
+    static size_t next = pool_count;
+    if (count > pool_count - next) {
         rand_bytes(pool, sizeof(pool));
         next = 0;
     }
-    const uint8_t *iv = pool + next;
-    next += crypto_stream_chacha20_ietf_NONCEBYTES;
-    return iv;
+    const uint8_t *ivs = pool + next * iv_size;
+    next += count;
+    return ivs;
 }
 #endif
 
@@ -1438,9 +1441,11 @@ receive_tunnel_requests(EV_P_ server_ctx_t *server_ctx)
     uint8_t random_bytes[TUNNEL_UDP_BATCH_SIZE * max(MAX_KEY_LENGTH, MAX_NONCE_LENGTH)];
     size_t random_len = server_ctx->crypto->udp_random_len;
     const uint8_t *packet_randomness = NULL;
-#if SS_TUNNEL_UDP_STAGE >= 10
+#if defined(SS_TUNNEL_UDP_SHARED_IV_POOL)
+    packet_randomness = tunnel_packet_ivs(server_ctx->crypto, count);
+#elif SS_TUNNEL_UDP_STAGE >= 10
     if (count == 1) {
-        packet_randomness = tunnel_single_packet_iv(server_ctx->crypto);
+        packet_randomness = tunnel_packet_ivs(server_ctx->crypto, 1);
     }
 #endif
     if (packet_randomness == NULL && count > 0 && random_len > 0) {
@@ -1528,7 +1533,7 @@ server_recv_cb(EV_P_ ev_io *w, int revents)
     }
     const uint8_t *packet_random = NULL;
 #if SS_TUNNEL_UDP_STAGE >= 10
-    packet_random = tunnel_single_packet_iv(server_ctx->crypto);
+    packet_random = tunnel_packet_ivs(server_ctx->crypto, 1);
 #endif
     if (encrypt_tunnel_request(server_ctx, buf, packet_random) != CRYPTO_OK) {
         return;

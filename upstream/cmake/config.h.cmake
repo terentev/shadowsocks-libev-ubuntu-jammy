@@ -111,6 +111,7 @@
 #cmakedefine HAVE_SENDMMSG 1
 #define SS_TUNNEL_UDP_STAGE @SS_TUNNEL_UDP_STAGE@
 #define SS_TUNNEL_UDP_BATCH_SIZE @SS_TUNNEL_UDP_BATCH_SIZE@
+#cmakedefine SS_TUNNEL_UDP_SHARED_IV_POOL 1
 
 /* Define to 1 if you have the <stdint.h> header file. */
 #cmakedefine HAVE_STDINT_H 1
