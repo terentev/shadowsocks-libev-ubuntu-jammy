@@ -1,0 +1,134 @@
+# ss-tunnel для Ubuntu 22.04 LTS arm64
+
+В репозитории лежат исходники релиза `v3.3.6` проекта `shadowsocks-c` (ранее `shadowsocks-libev`) и инструкция по сборке `ss-tunnel` для Ubuntu 22.04 LTS (Jammy) из Ubuntu Ports. Каталог [`upstream/`](upstream/) содержит файлы из релизного архива `shadowsocks-libev-3.3.6.tar.gz` без изменений. [Релиз v3.3.6](https://github.com/shadowsocks/shadowsocks-c/releases/tag/v3.3.6) · [Исходный коммит `c5e8788`](https://github.com/shadowsocks/shadowsocks-c/commit/c5e8788013a37afe54ea1c2b7c03395cccc663cf)
+
+## Проверьте систему
+
+```sh
+. /etc/os-release
+printf '%s\n' "$VERSION_CODENAME"
+dpkg --print-architecture
+```
+
+Ожидаемый вывод — `jammy` и `arm64`. Команды сборки выполняются на 64-битной Ubuntu Jammy, установленной на ARM64.
+
+Некоторые библиотеки находятся в компоненте `universe`. Если он выключен, включите его перед установкой.
+
+```sh
+sudo apt update
+sudo apt install --no-install-recommends software-properties-common
+sudo add-apt-repository -y universe
+```
+
+## Установка готовой сборки
+
+Скачайте архив `ss-tunnel-3.3.6-ubuntu22.04-arm64.tar.gz` и файл `SHA256SUMS` в один каталог. Для скачивания нужен доступ к репозиторию на GitHub. [Готовая сборка](https://github.com/terentev/shadowsocks-libev-ubuntu-jammy/releases/tag/jammy-arm64-v3.3.6)
+
+Установите библиотеки для запуска.
+
+```sh
+sudo apt update
+sudo apt install --no-install-recommends libbloom1 libcork16 libev4 libmbedcrypto7 libsodium23
+```
+
+Из каталога со скачанными файлами проверьте контрольную сумму и установите бинарник.
+
+```sh
+archive=ss-tunnel-3.3.6-ubuntu22.04-arm64
+sha256sum --check SHA256SUMS &&
+  tar -xzf "$archive.tar.gz" &&
+  sudo install -D -m 0755 "$archive/ss-tunnel" /usr/local/bin/ss-tunnel &&
+  /usr/local/bin/ss-tunnel --help
+```
+
+## Сборка и установка из исходников
+
+Установите инструменты сборки и заголовочные файлы библиотек из Ubuntu Ports.
+
+```sh
+sudo apt update
+sudo apt install --no-install-recommends \
+  git build-essential cmake ninja-build file \
+  libbloom-dev libc-ares-dev libcork-dev libcorkipset-dev \
+  libev-dev libmbedtls-dev libpcre2-dev libsodium-dev
+```
+
+Клонируйте репозиторий тем способом, который настроен у вас для приватных репозиториев GitHub. Для HTTPS используйте следующий адрес.
+
+```sh
+git clone https://github.com/terentev/shadowsocks-libev-ubuntu-jammy.git
+cd shadowsocks-libev-ubuntu-jammy
+git checkout jammy-arm64-v3.3.6
+```
+
+Настройте CMake на системные библиотеки Jammy и соберите цель `ss-tunnel-shared`. На устройствах с небольшим объёмом памяти можно уменьшить `--parallel` до `1`.
+
+```sh
+cmake -S upstream -B build-jammy-arm64 -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DWITH_EMBEDDED_SRC=OFF \
+  -DWITH_STATIC=OFF \
+  -DBUILD_TESTING=OFF
+cmake --build build-jammy-arm64 --target ss-tunnel-shared --parallel 2
+```
+
+Проверьте архитектуру, динамические зависимости и версию. `file` должен показать `ARM aarch64`, а `ldd` — разрешить все системные библиотеки. В начале справки должна быть строка `shadowsocks-libev 3.3.6`.
+
+```sh
+file build-jammy-arm64/shared/bin/ss-tunnel
+ldd build-jammy-arm64/shared/bin/ss-tunnel
+./build-jammy-arm64/shared/bin/ss-tunnel --help
+```
+
+```sh
+sudo install -D -m 0755 build-jammy-arm64/shared/bin/ss-tunnel /usr/local/bin/ss-tunnel
+/usr/local/bin/ss-tunnel --help
+```
+
+## Настройка и запуск
+
+Для работы нужен доступный сервер Shadowsocks. `ss-tunnel` принимает соединения на локальном порту и пересылает их через этот сервер на указанный адрес. В примере DNS-запросы к `127.0.0.1:5353` идут через Shadowsocks на DNS-сервер `1.1.1.1:53`.
+
+Создайте каталог для конфигурации.
+
+```sh
+install -d -m 0700 "$HOME/.config/ss-tunnel"
+```
+
+Создайте в нём `config.json`. Укажите адрес, порт, пароль и метод шифрования вашего сервера. Для проверки UDP сервер Shadowsocks должен поддерживать UDP-ретрансляцию.
+
+```json
+{
+  "server": "ss.example.com",
+  "server_port": 8388,
+  "local_address": "127.0.0.1",
+  "local_port": 5353,
+  "password": "ЗАМЕНИТЕ_НА_ПАРОЛЬ_СЕРВЕРА",
+  "method": "chacha20-ietf-poly1305",
+  "tunnel_address": "1.1.1.1:53",
+  "mode": "tcp_and_udp"
+}
+```
+
+Ограничьте доступ к файлу с паролем и запустите `ss-tunnel` от своего пользователя.
+
+```sh
+chmod 0600 "$HOME/.config/ss-tunnel/config.json"
+/usr/local/bin/ss-tunnel -c "$HOME/.config/ss-tunnel/config.json" -v
+```
+
+Пока туннель работает, выполните в другом терминале по одному DNS-запросу через UDP и TCP. Успешный запрос возвращает IP-адрес в секции `ANSWER SECTION`.
+
+```sh
+sudo apt install dnsutils
+dig @127.0.0.1 -p 5353 example.com A +time=3 +tries=1
+dig @127.0.0.1 -p 5353 example.com A +tcp +time=3 +tries=1
+```
+
+Если порт занят, укажите свободный `local_port` и подставьте его в команды `dig`. При тайм-ауте проверьте журнал `ss-tunnel`, совпадение параметров сервера и доступность `tunnel_address` с сервера Shadowsocks. Полный список параметров выводит `/usr/local/bin/ss-tunnel --help`.
+
+Для остановки нажмите `Ctrl+C` в терминале с туннелем. Для удаления программы выполните `sudo rm /usr/local/bin/ss-tunnel`. Конфигурация хранится в `~/.config/ss-tunnel/`.
+
+## Лицензия
+
+Условия распространения приведены в [`upstream/COPYING`](upstream/COPYING) и [`upstream/LICENSE`](upstream/LICENSE). Исходники, соответствующие бинарнику, доступны по тегу [`jammy-arm64-v3.3.6`](https://github.com/terentev/shadowsocks-libev-ubuntu-jammy/tree/jammy-arm64-v3.3.6).
