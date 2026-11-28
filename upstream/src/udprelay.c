@@ -78,6 +78,10 @@
 #define SS_TUNNEL_UDP_STAGE 5
 #endif
 
+#if defined(MODULE_TUNNEL) && SS_TUNNEL_UDP_STAGE == 10
+#include "stream.h"
+#endif
+
 #if defined(__linux__) && defined(MODULE_TUNNEL) && defined(HAVE_RECVMMSG) && defined(HAVE_SENDMMSG) && SS_TUNNEL_UDP_STAGE >= 4
 #define TUNNEL_UDP_BATCH_SIZE 32
 static buffer_t tunnel_reply_buffers[TUNNEL_UDP_BATCH_SIZE];
@@ -1303,6 +1307,29 @@ tunnel_remote_for_client(EV_P_ server_ctx_t *server_ctx, struct sockaddr_storage
     return remote;
 }
 
+#if SS_TUNNEL_UDP_STAGE == 10
+static const uint8_t *
+tunnel_single_packet_iv(const crypto_t *crypto)
+{
+    if (crypto->encrypt_all_with_random != stream_encrypt_all_with_nonce ||
+        crypto->udp_random_len != crypto_stream_chacha20_ietf_NONCEBYTES) {
+        return NULL;
+    }
+
+    /* Refill with 21 whole IVs in one draw of at most 256 bytes. The single
+     * event loop consumes the pool only after daemonization. */
+    static uint8_t pool[21 * crypto_stream_chacha20_ietf_NONCEBYTES];
+    static size_t next = sizeof(pool);
+    if (next == sizeof(pool)) {
+        rand_bytes(pool, sizeof(pool));
+        next = 0;
+    }
+    const uint8_t *iv = pool + next;
+    next += crypto_stream_chacha20_ietf_NONCEBYTES;
+    return iv;
+}
+#endif
+
 static int
 encrypt_tunnel_request(server_ctx_t *server_ctx, buffer_t *buf, const uint8_t *packet_random)
 {
@@ -1341,9 +1368,16 @@ receive_tunnel_requests(EV_P_ server_ctx_t *server_ctx)
 
     uint8_t random_bytes[TUNNEL_UDP_BATCH_SIZE * max(MAX_KEY_LENGTH, MAX_NONCE_LENGTH)];
     size_t random_len = server_ctx->crypto->udp_random_len;
-    if (count > 0 && random_len > 0) {
+    const uint8_t *packet_randomness = NULL;
+#if SS_TUNNEL_UDP_STAGE == 10
+    if (count == 1) {
+        packet_randomness = tunnel_single_packet_iv(server_ctx->crypto);
+    }
+#endif
+    if (packet_randomness == NULL && count > 0 && random_len > 0) {
         /* Each received datagram gets a separate slice. */
         rand_bytes(random_bytes, count * random_len);
+        packet_randomness = random_bytes;
     }
 
     struct iovec send_iov[TUNNEL_UDP_BATCH_SIZE];
@@ -1364,8 +1398,8 @@ receive_tunnel_requests(EV_P_ server_ctx_t *server_ctx)
             pending_remote = NULL;
         }
 
-        /* The lookup refreshes the idle timer once for this client's run. */
-        if (SS_TUNNEL_UDP_STAGE < 9 || pending_remote == NULL) {
+        /* Stage 9 refreshes the idle timer once for this client's run. */
+        if (SS_TUNNEL_UDP_STAGE != 9 || pending_remote == NULL) {
             pending_remote = tunnel_remote_for_client(EV_A_ server_ctx, source);
         }
         if (pending_remote == NULL) {
@@ -1375,7 +1409,7 @@ receive_tunnel_requests(EV_P_ server_ctx_t *server_ctx)
         buffer_t *buf = &tunnel_request_buffers[i];
         buf->len = batch.messages[i].msg_len;
         buf->idx = 0;
-        const uint8_t *packet_random = random_len == 0 ? NULL : random_bytes + i * random_len;
+        const uint8_t *packet_random = packet_randomness == NULL ? NULL : packet_randomness + i * random_len;
         if (encrypt_tunnel_request(server_ctx, buf, packet_random) != CRYPTO_OK) {
             continue;
         }
@@ -1420,7 +1454,14 @@ server_recv_cb(EV_P_ ev_io *w, int revents)
     buf->len = n;
     buf->idx = 0;
     remote_ctx_t *remote = tunnel_remote_for_client(EV_A_ server_ctx, &source);
-    if (remote == NULL || encrypt_tunnel_request(server_ctx, buf, NULL) != CRYPTO_OK) {
+    if (remote == NULL) {
+        return;
+    }
+    const uint8_t *packet_random = NULL;
+#if SS_TUNNEL_UDP_STAGE == 10
+    packet_random = tunnel_single_packet_iv(server_ctx->crypto);
+#endif
+    if (encrypt_tunnel_request(server_ctx, buf, packet_random) != CRYPTO_OK) {
         return;
     }
     socklen_t peer_len;
