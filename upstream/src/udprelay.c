@@ -78,6 +78,10 @@
 #define TUNNEL_UDP_BATCH_SIZE 32
 static buffer_t tunnel_reply_buffers[TUNNEL_UDP_BATCH_SIZE];
 #endif
+#ifdef MODULE_TUNNEL
+static buffer_t tunnel_request_buffer;
+static buffer_t tunnel_single_reply_buffer;
+#endif
 
 static void server_recv_cb(EV_P_ ev_io *w, int revents);
 static void remote_recv_cb(EV_P_ ev_io *w, int revents);
@@ -796,8 +800,25 @@ decode_remote_response(server_ctx_t *server_ctx, buffer_t *buf,
 }
 #endif
 
+#ifdef MODULE_TUNNEL
+/* ss-tunnel handles UDP packets synchronously on one event loop. */
+static void
+reserve_tunnel_buffer(buffer_t *buf)
+{
+    if (buf->capacity < (size_t)buf_size) {
+        brealloc(buf, buf_size, buf_size);
+    }
+}
+
+static void
+release_tunnel_buffer(buffer_t *buf)
+{
+    bfree(buf);
+    buf->data = NULL;
+}
+#endif
+
 #ifdef TUNNEL_UDP_BATCH_SIZE
-/* All UDP watchers in ss-tunnel run on the same event loop. */
 static int
 receive_tunnel_replies(EV_P_ remote_ctx_t *remote_ctx)
 {
@@ -812,11 +833,7 @@ receive_tunnel_replies(EV_P_ remote_ctx_t *remote_ctx)
     struct mmsghdr received[TUNNEL_UDP_BATCH_SIZE];
     for (int i = 0; i < TUNNEL_UDP_BATCH_SIZE; i++) {
         buffer_t *buf = &tunnel_reply_buffers[i];
-        if (buf->data == NULL) {
-            balloc(buf, buf_size);
-        } else if (buf->capacity < (size_t)buf_size) {
-            brealloc(buf, buf_size, buf_size);
-        }
+        reserve_tunnel_buffer(buf);
         recv_iov[i] = (struct iovec){ .iov_base = buf->data, .iov_len = buf_size };
         received[i] = (struct mmsghdr){ .msg_hdr = {
             .msg_name = &sources[i], .msg_namelen = sizeof(sources[i]),
@@ -851,6 +868,7 @@ receive_tunnel_replies(EV_P_ remote_ctx_t *remote_ctx)
             LOGI("[udp] remote receive a packet");
         }
         buf->len = received[i].msg_len;
+        buf->idx = 0;
         if (verbose && buf->len > (size_t)packet_size) {
             LOGI("[udp] remote_recv_recvmmsg fragmentation, MTU at least be: " SSIZE_FMT,
                  (ssize_t)(buf->len + PACKET_HEADER_SIZE));
@@ -902,12 +920,6 @@ receive_tunnel_replies(EV_P_ remote_ctx_t *remote_ctx)
         ev_timer_again(EV_A_ &remote_ctx->watcher);
     }
 
-    /* Slots the kernel did not fill stay allocated for the next read. */
-    for (int i = 0; i < count; i++) {
-        buffer_t *buf = &tunnel_reply_buffers[i];
-        bfree(buf);
-        buf->data = NULL;
-    }
     return 1;
 }
 #endif
@@ -940,8 +952,14 @@ remote_recv_cb(EV_P_ ev_io *w, int revents)
     socklen_t src_addr_len = sizeof(struct sockaddr_storage);
     memset(&src_addr, 0, src_addr_len);
 
+#ifdef MODULE_TUNNEL
+    buffer_t *buf = &tunnel_single_reply_buffer;
+    reserve_tunnel_buffer(buf);
+    buf->idx = 0;
+#else
     buffer_t *buf = ss_malloc(sizeof(buffer_t));
     balloc(buf, buf_size);
+#endif
 
     // recv
     r = recvfrom(remote_ctx->fd, buf->data, buf_size, 0, (struct sockaddr *)&src_addr, &src_addr_len);
@@ -1098,8 +1116,11 @@ remote_recv_cb(EV_P_ ev_io *w, int revents)
 
 CLEAN_UP:
 
+#ifndef MODULE_TUNNEL
     bfree(buf);
     ss_free(buf);
+#endif
+    return;
 }
 
 static void
@@ -1109,8 +1130,14 @@ server_recv_cb(EV_P_ ev_io *w, int revents)
     struct sockaddr_storage src_addr;
     memset(&src_addr, 0, sizeof(struct sockaddr_storage));
 
+#ifdef MODULE_TUNNEL
+    buffer_t *buf = &tunnel_request_buffer;
+    reserve_tunnel_buffer(buf);
+    buf->idx = 0;
+#else
     buffer_t *buf = ss_malloc(sizeof(buffer_t));
     balloc(buf, buf_size);
+#endif
 
     socklen_t src_addr_len = sizeof(struct sockaddr_storage);
     unsigned int offset    = 0;
@@ -1563,8 +1590,11 @@ server_recv_cb(EV_P_ ev_io *w, int revents)
 #endif
 
 CLEAN_UP:
+#ifndef MODULE_TUNNEL
     bfree(buf);
     ss_free(buf);
+#endif
+    return;
 }
 
 void
@@ -1651,10 +1681,13 @@ free_udprelay()
         ss_free(server_ctx);
         server_ctx_list[server_num] = NULL;
     }
+#ifdef MODULE_TUNNEL
+    release_tunnel_buffer(&tunnel_request_buffer);
+    release_tunnel_buffer(&tunnel_single_reply_buffer);
+#endif
 #ifdef TUNNEL_UDP_BATCH_SIZE
     for (int i = 0; i < TUNNEL_UDP_BATCH_SIZE; i++) {
-        bfree(&tunnel_reply_buffers[i]);
-        tunnel_reply_buffers[i].data = NULL;
+        release_tunnel_buffer(&tunnel_reply_buffers[i]);
     }
 #endif
 }
