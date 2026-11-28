@@ -16,6 +16,13 @@ if (NOT SS_TUNNEL_UDP_STAGE MATCHES "^([3-9]|1[01])$")
     message(FATAL_ERROR "SS_TUNNEL_UDP_STAGE must be an integer from 3 through 11")
 endif ()
 
+option(SS_TUNNEL_OPENSSL_CHACHA20 "Use OpenSSL for the tunnel's ChaCha20-IETF UDP packets" OFF)
+option(SS_TUNNEL_BLOOM_HASH_REUSE "Reuse nonce hashes across the tunnel's Bloom filters" OFF)
+set(SS_TUNNEL_UDP_BATCH_SIZE "32" CACHE STRING "Maximum UDP datagrams per syscall for ss-tunnel")
+if (NOT SS_TUNNEL_UDP_BATCH_SIZE MATCHES "^([1-9]|[12][0-9]|3[0-2])$")
+    message(FATAL_ERROR "SS_TUNNEL_UDP_BATCH_SIZE must be an integer from 1 through 32")
+endif ()
+
 # Compiler flags matching autotools
 # Note: -Werror is applied per-target in src/CMakeLists.txt to avoid
 # breaking bundled submodules (libcork, libipset, libbloom)

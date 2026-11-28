@@ -52,6 +52,9 @@
 #include "netutils.h"
 #include "cache.h"
 #include "udprelay.h"
+#ifdef SS_TUNNEL_OPENSSL_CHACHA20
+#include "udp_chacha20.h"
+#endif
 #include "winsock.h"
 
 #ifdef MODULE_REMOTE
@@ -77,13 +80,16 @@
 #ifndef SS_TUNNEL_UDP_STAGE
 #define SS_TUNNEL_UDP_STAGE 5
 #endif
+#ifndef SS_TUNNEL_UDP_BATCH_SIZE
+#define SS_TUNNEL_UDP_BATCH_SIZE 32
+#endif
 
 #if defined(MODULE_TUNNEL) && SS_TUNNEL_UDP_STAGE >= 10
 #include "stream.h"
 #endif
 
 #if defined(__linux__) && defined(MODULE_TUNNEL) && defined(HAVE_RECVMMSG) && defined(HAVE_SENDMMSG) && SS_TUNNEL_UDP_STAGE >= 4
-#define TUNNEL_UDP_BATCH_SIZE 32
+#define TUNNEL_UDP_BATCH_SIZE SS_TUNNEL_UDP_BATCH_SIZE
 static buffer_t tunnel_reply_buffers[TUNNEL_UDP_BATCH_SIZE];
 #if SS_TUNNEL_UDP_STAGE >= 5
 static buffer_t tunnel_request_buffers[TUNNEL_UDP_BATCH_SIZE];
@@ -1991,6 +1997,9 @@ free_udprelay()
 #ifdef MODULE_TUNNEL
     release_tunnel_buffer(&tunnel_request_buffer);
     release_tunnel_buffer(&tunnel_single_reply_buffer);
+#ifdef SS_TUNNEL_OPENSSL_CHACHA20
+    udp_chacha20_cleanup();
+#endif
 #endif
 #ifdef TUNNEL_UDP_BATCH_SIZE
 #if SS_TUNNEL_UDP_STAGE >= 11

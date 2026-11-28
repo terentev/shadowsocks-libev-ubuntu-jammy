@@ -33,6 +33,9 @@
 
 #include "ppbloom.h"
 #include "stream.h"
+#ifdef SS_TUNNEL_OPENSSL_CHACHA20
+#include "udp_chacha20.h"
+#endif
 #include "utils.h"
 
 #define SODIUM_BLOCK_SIZE   64
@@ -166,6 +169,17 @@ crypto_stream_xor_ic(uint8_t *c, const uint8_t *m, uint64_t mlen,
     }
     // always return 0
     return 0;
+}
+
+static int
+stream_udp_xor(uint8_t *out, const uint8_t *in, size_t len, const uint8_t *nonce,
+               const cipher_t *cipher)
+{
+#ifdef SS_TUNNEL_OPENSSL_CHACHA20
+    if (cipher->method == CHACHA20IETF && udp_chacha20_xor(out, in, len, nonce, cipher->key) == 0)
+        return CRYPTO_OK;
+#endif
+    return crypto_stream_xor_ic(out, in, len, nonce, 0, cipher->key, cipher->method);
 }
 
 const cipher_kt_t *
@@ -347,10 +361,8 @@ stream_encrypt_all_with_nonce(buffer_t *plaintext, cipher_t *cipher, size_t capa
 #endif
 
     if (cipher->method >= SALSA20) {
-        crypto_stream_xor_ic((uint8_t *)(ciphertext->data + nonce_len),
-                             (const uint8_t *)plaintext->data, (uint64_t)(plaintext->len),
-                             (const uint8_t *)nonce,
-                             0, cipher->key, cipher->method);
+        err = stream_udp_xor((uint8_t *)(ciphertext->data + nonce_len),
+                             (const uint8_t *)plaintext->data, plaintext->len, nonce, cipher);
     } else {
         err = cipher_ctx_update(&cipher_ctx, (uint8_t *)(ciphertext->data + nonce_len),
                                 &ciphertext->len, (const uint8_t *)plaintext->data,
@@ -479,7 +491,13 @@ stream_decrypt_all(buffer_t *ciphertext, cipher_t *cipher, size_t capacity)
     uint8_t *nonce = cipher_ctx.nonce;
     memcpy(nonce, ciphertext->data, nonce_len);
 
-    if (ppbloom_check((void *)nonce, nonce_len) == 1) {
+#ifdef SS_TUNNEL_BLOOM_HASH_REUSE
+    ppbloom_hash_t iv_hash = ppbloom_hash(nonce, nonce_len);
+    int seen_iv = ppbloom_check_hash(iv_hash);
+#else
+    int seen_iv = ppbloom_check(nonce, nonce_len);
+#endif
+    if (seen_iv == 1) {
         LOGE("crypto: stream: repeat IV detected");
         return CRYPTO_ERROR;
     }
@@ -487,10 +505,9 @@ stream_decrypt_all(buffer_t *ciphertext, cipher_t *cipher, size_t capacity)
     cipher_ctx_set_nonce(&cipher_ctx, nonce, nonce_len, 0);
 
     if (cipher->method >= SALSA20) {
-        crypto_stream_xor_ic((uint8_t *)plaintext->data,
+        err = stream_udp_xor((uint8_t *)plaintext->data,
                              (const uint8_t *)(ciphertext->data + nonce_len),
-                             (uint64_t)(ciphertext->len - nonce_len),
-                             (const uint8_t *)nonce, 0, cipher->key, cipher->method);
+                             ciphertext->len - nonce_len, nonce, cipher);
     } else {
         err = cipher_ctx_update(&cipher_ctx, (uint8_t *)plaintext->data, &plaintext->len,
                                 (const uint8_t *)(ciphertext->data + nonce_len),
@@ -508,7 +525,11 @@ stream_decrypt_all(buffer_t *ciphertext, cipher_t *cipher, size_t capacity)
     dump("NONCE", ciphertext->data, nonce_len);
 #endif
 
-    ppbloom_add((void *)nonce, nonce_len);
+#ifdef SS_TUNNEL_BLOOM_HASH_REUSE
+    ppbloom_add_hash(iv_hash);
+#else
+    ppbloom_add(nonce, nonce_len);
+#endif
 
     bswap_data(ciphertext, plaintext);
     ciphertext->len = plaintext->len;

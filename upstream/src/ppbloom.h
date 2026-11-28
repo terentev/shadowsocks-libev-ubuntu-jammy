@@ -28,4 +28,17 @@ int ppbloom_check(const void *buffer, int len);
 int ppbloom_add(const void *buffer, int len);
 void ppbloom_free(void);
 
+#ifdef SS_TUNNEL_BLOOM_HASH_REUSE
+#include <stdint.h>
+
+typedef struct {
+    uint32_t first;
+    uint32_t step;
+} ppbloom_hash_t;
+
+ppbloom_hash_t ppbloom_hash(const void *buffer, int len);
+int ppbloom_check_hash(ppbloom_hash_t hash);
+int ppbloom_add_hash(ppbloom_hash_t hash);
+#endif
+
 #endif

@@ -193,6 +193,43 @@ chmod 0755 ss-tunnel-v11
 
 Для пересборки возьмите тег `v11` и добавьте `-DSS_TUNNEL_UDP_STAGE=11` к команде CMake ниже. В Speedtest сравнивайте `v11` с `v10` при одинаковых настройках и на одном сервере.
 
+## Сборка v12 для Ubuntu 22.04 LTS arm64
+
+`v12` переиспользует дескрипторы приёма из `v11`, применяет OpenSSL 3 для UDP с `chacha20-ietf` и использует одну пару хешей IV для проверки и записи в Bloom-фильтры. Максимальный размер UDP-пачки — 8 датаграмм. Сборке нужна библиотека `libssl3`.
+
+Скачайте [ss-tunnel-v12](versions/ss-tunnel-v12?raw=true) и [файл SHA-256](versions/ss-tunnel-v12.sha256?raw=true) в один каталог.
+
+```sh
+sudo apt install --no-install-recommends libssl3
+sha256sum --check ss-tunnel-v12.sha256
+chmod 0755 ss-tunnel-v12
+./ss-tunnel-v12 --help
+```
+
+Для пересборки возьмите тег `v12`, установите `libssl-dev` вместе с зависимостями из раздела ниже и настройте CMake с теми же параметрами, что у готовой сборки.
+
+```sh
+cmake -S upstream -B build-jammy-arm64 -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DWITH_EMBEDDED_SRC=OFF -DWITH_STATIC=OFF -DBUILD_TESTING=OFF \
+  -DSS_TUNNEL_UDP_STAGE=11 -DSS_TUNNEL_UDP_BATCH_SIZE=8 \
+  -DSS_TUNNEL_OPENSSL_CHACHA20=ON -DSS_TUNNEL_BLOOM_HASH_REUSE=ON
+cmake --build build-jammy-arm64 --target ss-tunnel-shared --parallel 2
+strip build-jammy-arm64/shared/bin/ss-tunnel
+```
+
+Локальный тест UDP на ASUS RT-AX86U с `chacha20-ietf` использовал датаграммы по 1200 байт и пакетную подачу. Медиана трёх прогонов показала на 4,3% меньше времени CPU при скачивании и на 2,5% при загрузке по сравнению с `v10`. Для сравнения в таблице выше нужен Speedtest с `v12`.
+
+### Проверка правил OUTPUT_IP на ASUS
+
+[prepare-asus-output-ip.sh](tools/prepare-asus-output-ip.sh) запускается в системе роутера с доступом к `iptables` и `ipset`. Скрипт проверяет, что все правила `OUTPUT_IP` сопоставляют только IPv4-адрес назначения и переходят в `logdrop_ip`. Он сохраняет текущие правила, готовит один поиск по набору `hash:net` с тем же переходом и проверяет команды в режиме `iptables-restore --test`. Действующая цепочка остаётся активной на время проверки.
+
+```sh
+sh tools/prepare-asus-output-ip.sh
+```
+
+Выведенный каталог содержит `original.rules`, `ipset.restore`, `apply.rules` и `rollback.rules` для отдельного замера. Перед таким замером сверяют `original.rules` с текущей цепочкой, создают набор через `ipset restore` и загружают `apply.rules` через `iptables-restore --noflush`. Для возврата исходных правил загружают `rollback.rules` тем же способом, затем удаляют набор. Выигрыш на реальном трафике пока не измерен.
+
 ## Сборка и установка из исходников
 
 Установите инструменты сборки и заголовочные файлы библиотек из Ubuntu Ports.
