@@ -12,6 +12,7 @@
 
 | Сборка | Изменения | Коммит исходников | Скачивание | Загрузка | Всего | Экономия CPU к исходной |
 |---|---|---|---:|---:|---:|---:|
+| [`v14`](versions/ss-tunnel-v14?raw=true) | `v13` с точным расчётом индекса Bloom-фильтра умножением | [`7ff82e9`](https://github.com/terentev/shadowsocks-libev-ubuntu-jammy/commit/7ff82e90accbbe7ddf67224044de4b057d5eb634) | 26,59 | 30,34 | 27,81 | 27,8% |
 | [`v13`](versions/ss-tunnel-v13?raw=true) | `v12` с общим пулом случайных IV для одиночных запросов и UDP-пачек | [`aa77baf`](https://github.com/terentev/shadowsocks-libev-ubuntu-jammy/commit/aa77baf03ce5bb1a7a0dd50a025039ee62407e0b) | 27,93 | 28,11 | 27,99 | 27,3% |
 | [`v12`](versions/ss-tunnel-v12?raw=true) | `v11` с OpenSSL 3 для UDP `chacha20-ietf`, переиспользованием хешей IV и пачками до 8 датаграмм | [`ffbf7f8`](https://github.com/terentev/shadowsocks-libev-ubuntu-jammy/commit/ffbf7f889389fe6af31b2991aeeb6fcf291c6311) | 28,14 | 28,28 | 28,18 | 26,8% |
 | [`v10`](versions/ss-tunnel-v10?raw=true) | `v8` с буфером из 21 случайного IV для одиночных UDP-запросов с `chacha20-ietf` | [`57b1581`](https://github.com/terentev/shadowsocks-libev-ubuntu-jammy/commit/57b15812d4cdb29af406715ed94c36c19ade40d8) | 28,99 | 28,35 | 28,78 | 25,3% |
@@ -256,6 +257,8 @@ chmod 0755 "ss-tunnel-$version"
 Для пересборки выберите тег нужной версии. К параметрам CMake для `v12` добавьте параметры из таблицы до выбранной версии включительно.
 
 В первом Speedtest `v13` израсходовал 5,25 с CPU на скачивание 188 МБ и 2,53 с CPU на загрузку 90 МБ. Результат этого прогона внесён в таблицу расхода CPU.
+
+В первом Speedtest `v14` израсходовал 4,84 с CPU на скачивание 182 МБ и 2,64 с CPU на загрузку 87 МБ.
 
 ## Сборка и установка из исходников
 
