@@ -8,22 +8,24 @@
 
 В столбце «Коммит исходников» указаны коммиты сборок из этого репозитория. Для Ubuntu Ports приведена версия пакета, для `ax3000t` — MD5 бинарника.
 
-| Сборка | Изменения | Коммит исходников | Скачивание | Загрузка | Всего |
-|---|---|---|---:|---:|---:|
-| [`v10`](versions/ss-tunnel-v10?raw=true) | `v8` с буфером из 21 случайного IV для одиночных UDP-запросов с `chacha20-ietf` | [`57b1581`](https://github.com/terentev/shadowsocks-libev-ubuntu-jammy/commit/57b15812d4cdb29af406715ed94c36c19ade40d8) | 28,99 | 28,35 | 28,78 |
-| [`v8`](versions/ss-tunnel-v8?raw=true) | `v7` с отправкой UDP-ответов напрямую из расшифрованного буфера | [`70c9691`](https://github.com/terentev/shadowsocks-libev-ubuntu-jammy/commit/70c9691e30f4bc974b8bbab10bebe341bb757cea) | 28,76 | 29,61 | 29,02 |
-| [`v9`](versions/ss-tunnel-v9?raw=true) | `v8` с одним поиском клиента и обновлением таймера на группу его UDP-запросов | [`70c9691`](https://github.com/terentev/shadowsocks-libev-ubuntu-jammy/commit/70c9691e30f4bc974b8bbab10bebe341bb757cea) | 28,82 | 29,76 | 29,04 |
-| [`v11`](versions/ss-tunnel-v11?raw=true) | `v10` с переиспользованием дескрипторов `recvmmsg` и готовым адресом сервера при приёме UDP-ответов | [`2c63d35`](https://github.com/terentev/shadowsocks-libev-ubuntu-jammy/commit/2c63d3535825fa7049c0259b4c53b5a73b3d566a) | 29,05 | 29,02 | 29,05 |
-| [`v7`](versions/ss-tunnel-v7?raw=true) | `v6` с пакетной генерацией IV для `chacha20-ietf` | [`70c9691`](https://github.com/terentev/shadowsocks-libev-ubuntu-jammy/commit/70c9691e30f4bc974b8bbab10bebe341bb757cea) | 29,01 | 32,03 | 29,59 |
-| [`v5`](versions/ss-tunnel-v5?raw=true) | `v4` с пакетной обработкой UDP-запросов и генерацией солей AEAD на пачку | [`824b78f`](https://github.com/terentev/shadowsocks-libev-ubuntu-jammy/commit/824b78f5ad01c8848b8e8a2edee917a455441c00) | 30,10 | 30,80 | 30,36 |
-| [`v6`](versions/ss-tunnel-v6?raw=true) | `v5` с подключением исходящих UDP-сокетов к серверу через `connect()` | [`70c9691`](https://github.com/terentev/shadowsocks-libev-ubuntu-jammy/commit/70c9691e30f4bc974b8bbab10bebe341bb757cea) | 29,56 | 32,15 | 30,44 |
-| `ax3000t` | Сборка `ss-tunnel`, MD5 `1aa3b5f30c9676fefb502e99e82e0da7` | — | 29,87 | 31,64 | 30,48 |
-| [`v4`](versions/ss-tunnel-v4?raw=true) | `v3` с пакетным приёмом и отправкой UDP-ответов | [`824b78f`](https://github.com/terentev/shadowsocks-libev-ubuntu-jammy/commit/824b78f5ad01c8848b8e8a2edee917a455441c00) | 30,18 | 37,09 | 32,52 |
-| [`v1`](versions/ss-tunnel-v1?raw=true) | Приём и отправка до 32 UDP-ответов за системный вызов | [`94ab598`](https://github.com/terentev/shadowsocks-libev-ubuntu-jammy/commit/94ab598d7ab5b9df330f267cae960e1bbeca1716) | 32,06 | 38,68 | 34,77 |
-| [`v3`](versions/ss-tunnel-v3?raw=true) | Переиспользование UDP-буферов, быстрый доступ к последнему клиенту и готовый заголовок назначения | [`824b78f`](https://github.com/terentev/shadowsocks-libev-ubuntu-jammy/commit/824b78f5ad01c8848b8e8a2edee917a455441c00) | 34,18 | 37,34 | 35,36 |
-| [`v2`](versions/ss-tunnel-v2?raw=true) | `v1` с переиспользованием буферов UDP-запросов и ответов | [`0f3b20d`](https://github.com/terentev/shadowsocks-libev-ubuntu-jammy/commit/0f3b20d04b19ac76acdcb3ff4eece411640aa64e) | 32,89 | 38,86 | 35,58 |
-| [Ubuntu Ports](https://packages.ubuntu.com/jammy/shadowsocks-libev) | Пакет `shadowsocks-libev` из Ubuntu 22.04 LTS (Jammy arm64), [версия `3.3.5+ds-7build1`](https://launchpad.net/ubuntu/+source/shadowsocks-libev/3.3.5+ds-7build1) | — | 37,00 | 41,37 | 38,14 |
-| [Исходная `v3.3.6`](https://github.com/terentev/shadowsocks-libev-ubuntu-jammy/releases/tag/jammy-arm64-v3.3.6) | Исходная сборка `shadowsocks-c` для Jammy arm64 | [`bc3bdc7`](https://github.com/terentev/shadowsocks-libev-ubuntu-jammy/commit/bc3bdc7a9547444875c08cf79d2a0994c23a75bb) | 37,04 | 40,74 | 38,51 |
+Экономия CPU указана относительно исходной сборки `v3.3.6`. Из её расхода CPU на ГБ вычитается расход сравниваемой сборки, затем разница делится на расход исходной сборки. Для расчёта используются неокруглённые значения столбца «Всего».
+
+| Сборка | Изменения | Коммит исходников | Скачивание | Загрузка | Всего | Экономия CPU к исходной |
+|---|---|---|---:|---:|---:|---:|
+| [`v10`](versions/ss-tunnel-v10?raw=true) | `v8` с буфером из 21 случайного IV для одиночных UDP-запросов с `chacha20-ietf` | [`57b1581`](https://github.com/terentev/shadowsocks-libev-ubuntu-jammy/commit/57b15812d4cdb29af406715ed94c36c19ade40d8) | 28,99 | 28,35 | 28,78 | 25,3% |
+| [`v8`](versions/ss-tunnel-v8?raw=true) | `v7` с отправкой UDP-ответов напрямую из расшифрованного буфера | [`70c9691`](https://github.com/terentev/shadowsocks-libev-ubuntu-jammy/commit/70c9691e30f4bc974b8bbab10bebe341bb757cea) | 28,76 | 29,61 | 29,02 | 24,6% |
+| [`v9`](versions/ss-tunnel-v9?raw=true) | `v8` с одним поиском клиента и обновлением таймера на группу его UDP-запросов | [`70c9691`](https://github.com/terentev/shadowsocks-libev-ubuntu-jammy/commit/70c9691e30f4bc974b8bbab10bebe341bb757cea) | 28,82 | 29,76 | 29,04 | 24,6% |
+| [`v11`](versions/ss-tunnel-v11?raw=true) | `v10` с переиспользованием дескрипторов `recvmmsg` и готовым адресом сервера при приёме UDP-ответов | [`2c63d35`](https://github.com/terentev/shadowsocks-libev-ubuntu-jammy/commit/2c63d3535825fa7049c0259b4c53b5a73b3d566a) | 29,05 | 29,02 | 29,05 | 24,6% |
+| [`v7`](versions/ss-tunnel-v7?raw=true) | `v6` с пакетной генерацией IV для `chacha20-ietf` | [`70c9691`](https://github.com/terentev/shadowsocks-libev-ubuntu-jammy/commit/70c9691e30f4bc974b8bbab10bebe341bb757cea) | 29,01 | 32,03 | 29,59 | 23,2% |
+| [`v5`](versions/ss-tunnel-v5?raw=true) | `v4` с пакетной обработкой UDP-запросов и генерацией солей AEAD на пачку | [`824b78f`](https://github.com/terentev/shadowsocks-libev-ubuntu-jammy/commit/824b78f5ad01c8848b8e8a2edee917a455441c00) | 30,10 | 30,80 | 30,36 | 21,2% |
+| [`v6`](versions/ss-tunnel-v6?raw=true) | `v5` с подключением исходящих UDP-сокетов к серверу через `connect()` | [`70c9691`](https://github.com/terentev/shadowsocks-libev-ubuntu-jammy/commit/70c9691e30f4bc974b8bbab10bebe341bb757cea) | 29,56 | 32,15 | 30,44 | 21,0% |
+| `ax3000t` | Сборка `ss-tunnel`, MD5 `1aa3b5f30c9676fefb502e99e82e0da7` | — | 29,87 | 31,64 | 30,48 | 20,8% |
+| [`v4`](versions/ss-tunnel-v4?raw=true) | `v3` с пакетным приёмом и отправкой UDP-ответов | [`824b78f`](https://github.com/terentev/shadowsocks-libev-ubuntu-jammy/commit/824b78f5ad01c8848b8e8a2edee917a455441c00) | 30,18 | 37,09 | 32,52 | 15,5% |
+| [`v1`](versions/ss-tunnel-v1?raw=true) | Приём и отправка до 32 UDP-ответов за системный вызов | [`94ab598`](https://github.com/terentev/shadowsocks-libev-ubuntu-jammy/commit/94ab598d7ab5b9df330f267cae960e1bbeca1716) | 32,06 | 38,68 | 34,77 | 9,7% |
+| [`v3`](versions/ss-tunnel-v3?raw=true) | Переиспользование UDP-буферов, быстрый доступ к последнему клиенту и готовый заголовок назначения | [`824b78f`](https://github.com/terentev/shadowsocks-libev-ubuntu-jammy/commit/824b78f5ad01c8848b8e8a2edee917a455441c00) | 34,18 | 37,34 | 35,36 | 8,2% |
+| [`v2`](versions/ss-tunnel-v2?raw=true) | `v1` с переиспользованием буферов UDP-запросов и ответов | [`0f3b20d`](https://github.com/terentev/shadowsocks-libev-ubuntu-jammy/commit/0f3b20d04b19ac76acdcb3ff4eece411640aa64e) | 32,89 | 38,86 | 35,58 | 7,6% |
+| [Ubuntu Ports](https://packages.ubuntu.com/jammy/shadowsocks-libev) | Пакет `shadowsocks-libev` из Ubuntu 22.04 LTS (Jammy arm64), [версия `3.3.5+ds-7build1`](https://launchpad.net/ubuntu/+source/shadowsocks-libev/3.3.5+ds-7build1) | — | 37,00 | 41,37 | 38,14 | 1,0% |
+| [Исходная `v3.3.6`](https://github.com/terentev/shadowsocks-libev-ubuntu-jammy/releases/tag/jammy-arm64-v3.3.6) | Исходная сборка `shadowsocks-c` для Jammy arm64 | [`bc3bdc7`](https://github.com/terentev/shadowsocks-libev-ubuntu-jammy/commit/bc3bdc7a9547444875c08cf79d2a0994c23a75bb) | 37,04 | 40,74 | 38,51 | 0,0% |
 
 ## Проверьте систему
 
