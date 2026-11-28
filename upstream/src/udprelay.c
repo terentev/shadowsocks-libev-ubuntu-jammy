@@ -921,9 +921,14 @@ static int
 send_tunnel_datagrams(int fd, struct mmsghdr *messages, int count)
 {
     static int sendmmsg_supported = 1;
+#ifdef SS_TUNNEL_UDP_SINGLE_SENDTO
+    const int minimum_batch_size = 2;
+#else
+    const int minimum_batch_size = 1;
+#endif
     int sent = 0;
     int handled = 0;
-    if (count > 0 && sendmmsg_supported) {
+    if (count >= minimum_batch_size && sendmmsg_supported) {
         sent = sendmmsg(fd, messages, count, MSG_DONTWAIT);
         if (sent > 0) {
             handled = 1;
