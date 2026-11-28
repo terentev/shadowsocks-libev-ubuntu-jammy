@@ -42,6 +42,7 @@
 #include "crypto.h"
 
 int stream_encrypt_all(buffer_t *, cipher_t *, size_t);
+int stream_encrypt_all_with_nonce(buffer_t *, cipher_t *, size_t, const uint8_t *);
 int stream_decrypt_all(buffer_t *, cipher_t *, size_t);
 int stream_encrypt(buffer_t *, cipher_ctx_t *, size_t);
 int stream_decrypt(buffer_t *, cipher_ctx_t *, size_t);

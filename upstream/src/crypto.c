@@ -164,6 +164,10 @@ crypto_init(const char *password, const char *key, const char *method)
             crypto_t tmp     = {
                 .cipher      = cipher,
                 .encrypt_all = &stream_encrypt_all,
+#if defined(MODULE_TUNNEL) && SS_TUNNEL_UDP_STAGE >= 7
+                .encrypt_all_with_random = &stream_encrypt_all_with_nonce,
+                .udp_random_len = strcmp(method, "chacha20-ietf") == 0 ? cipher->nonce_len : 0,
+#endif
                 .decrypt_all = &stream_decrypt_all,
                 .encrypt     = &stream_encrypt,
                 .decrypt     = &stream_decrypt,
@@ -187,7 +191,8 @@ crypto_init(const char *password, const char *key, const char *method)
             crypto_t tmp     = {
                 .cipher      = cipher,
                 .encrypt_all = &aead_encrypt_all,
-                .encrypt_all_with_salt = &aead_encrypt_all_with_salt,
+                .encrypt_all_with_random = &aead_encrypt_all_with_salt,
+                .udp_random_len = cipher->key_len,
                 .decrypt_all = &aead_decrypt_all,
                 .encrypt     = &aead_encrypt,
                 .decrypt     = &aead_decrypt,

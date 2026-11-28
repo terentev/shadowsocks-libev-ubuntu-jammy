@@ -300,11 +300,35 @@ cipher_ctx_update(cipher_ctx_t *ctx, uint8_t *output, size_t *olen,
                                  (uint8_t *)output, olen);
 }
 
+static void
+stream_ctx_init_with_nonce(cipher_t *cipher, cipher_ctx_t *cipher_ctx, int enc,
+                           const uint8_t *nonce)
+{
+    sodium_memzero(cipher_ctx, sizeof(cipher_ctx_t));
+    stream_cipher_ctx_init(cipher_ctx, cipher->method, enc);
+    cipher_ctx->cipher = cipher;
+
+    if (enc) {
+        if (nonce != NULL) {
+            memcpy(cipher_ctx->nonce, nonce, cipher->nonce_len);
+        } else {
+            rand_bytes(cipher_ctx->nonce, cipher->nonce_len);
+        }
+    }
+}
+
 int
 stream_encrypt_all(buffer_t *plaintext, cipher_t *cipher, size_t capacity)
 {
+    return stream_encrypt_all_with_nonce(plaintext, cipher, capacity, NULL);
+}
+
+int
+stream_encrypt_all_with_nonce(buffer_t *plaintext, cipher_t *cipher, size_t capacity,
+                              const uint8_t *packet_nonce)
+{
     cipher_ctx_t cipher_ctx;
-    stream_ctx_init(cipher, &cipher_ctx, 1);
+    stream_ctx_init_with_nonce(cipher, &cipher_ctx, 1, packet_nonce);
 
     size_t nonce_len = cipher->nonce_len;
     int err          = CRYPTO_OK;
@@ -627,13 +651,7 @@ stream_decrypt(buffer_t *ciphertext, cipher_ctx_t *cipher_ctx, size_t capacity)
 void
 stream_ctx_init(cipher_t *cipher, cipher_ctx_t *cipher_ctx, int enc)
 {
-    sodium_memzero(cipher_ctx, sizeof(cipher_ctx_t));
-    stream_cipher_ctx_init(cipher_ctx, cipher->method, enc);
-    cipher_ctx->cipher = cipher;
-
-    if (enc) {
-        rand_bytes(cipher_ctx->nonce, cipher->nonce_len);
-    }
+    stream_ctx_init_with_nonce(cipher, cipher_ctx, enc, NULL);
 }
 
 cipher_t *

@@ -937,12 +937,16 @@ receive_tunnel_replies(EV_P_ remote_ctx_t *remote_ctx)
         }
 
         buf->len -= len;
-        memmove(buf->data, buf->data + len, buf->len);
+        char *payload = buf->data + len;
+#if SS_TUNNEL_UDP_STAGE < 8
+        memmove(buf->data, payload, buf->len);
+        payload = buf->data;
+#endif
         if (verbose && buf->len > (size_t)packet_size) {
             LOGI("[udp] remote_recv_sendmmsg fragmentation, MTU at least be: " SSIZE_FMT,
                  (ssize_t)(buf->len + PACKET_HEADER_SIZE));
         }
-        send_iov[reply_count] = (struct iovec){ .iov_base = buf->data, .iov_len = buf->len };
+        send_iov[reply_count] = (struct iovec){ .iov_base = payload, .iov_len = buf->len };
         replies[reply_count] = (struct mmsghdr){ .msg_hdr = {
             .msg_name = client_addr, .msg_namelen = client_addr_len,
             .msg_iov = &send_iov[reply_count], .msg_iovlen = 1
@@ -1009,6 +1013,7 @@ remote_recv_cb(EV_P_ ev_io *w, int revents)
     }
 
     buf->len = r;
+    size_t payload_offset = 0;
 
 #ifdef MODULE_LOCAL
 #ifdef MODULE_REDIR
@@ -1026,7 +1031,11 @@ remote_recv_cb(EV_P_ ev_io *w, int revents)
 #if defined(MODULE_TUNNEL) || defined(MODULE_REDIR)
     // Construct packet
     buf->len -= len;
+#if defined(MODULE_TUNNEL) && SS_TUNNEL_UDP_STAGE >= 8
+    payload_offset = len;
+#else
     memmove(buf->data, buf->data + len, buf->len);
+#endif
 #else
 #ifdef __ANDROID__
     rx += buf->len;
@@ -1122,7 +1131,7 @@ remote_recv_cb(EV_P_ ev_io *w, int revents)
 
     size_t remote_src_addr_len = get_sockaddr_len((struct sockaddr *)&mapped_src_addr);
 
-    int s = sendto(src_fd, buf->data, buf->len, 0,
+    int s = sendto(src_fd, buf->data + payload_offset, buf->len, 0,
                    (struct sockaddr *)&mapped_src_addr, remote_src_addr_len);
     if (s == -1 && !(errno == EAGAIN || errno == EWOULDBLOCK)) {
         ERROR("[udp] remote_recv_sendto");
@@ -1134,7 +1143,7 @@ remote_recv_cb(EV_P_ ev_io *w, int revents)
 #else
     size_t remote_src_addr_len = get_sockaddr_len((struct sockaddr *)&remote_ctx->src_addr);
 
-    int s = sendto(server_ctx->fd, buf->data, buf->len, 0,
+    int s = sendto(server_ctx->fd, buf->data + payload_offset, buf->len, 0,
                    (struct sockaddr *)&remote_ctx->src_addr, remote_src_addr_len);
     if (s == -1 && !(errno == EAGAIN || errno == EWOULDBLOCK)) {
         ERROR("[udp] remote_recv_sendto");
@@ -1208,6 +1217,10 @@ open_local_udp_remote(EV_P_ server_ctx_t *server_ctx,
     remote_ctx_t *remote_ctx = new_remote(remotefd, server_ctx);
     remote_ctx->src_addr = *src_addr;
     remote_ctx->af       = remote_addr->sa_family;
+#if defined(MODULE_TUNNEL) && defined(__linux__) && SS_TUNNEL_UDP_STAGE >= 6
+    /* A socket without a route yet keeps using explicit destinations. */
+    remote_ctx->connected = connect(remotefd, remote_addr, server_ctx->remote_addr_len) == 0;
+#endif
 
     // Add to conn cache
     if (cache_insert(server_ctx->conn_cache, key, HASH_KEY_LEN, remote_ctx) != 0) {
@@ -1223,6 +1236,19 @@ open_local_udp_remote(EV_P_ server_ctx_t *server_ctx,
 #endif
 
 #ifdef MODULE_TUNNEL
+static const struct sockaddr *
+tunnel_udp_peer(const remote_ctx_t *remote, socklen_t *len)
+{
+#if defined(__linux__) && SS_TUNNEL_UDP_STAGE >= 6
+    if (remote->connected) {
+        *len = 0;
+        return NULL;
+    }
+#endif
+    *len = remote->server_ctx->remote_addr_len;
+    return remote->server_ctx->remote_addr;
+}
+
 static size_t
 encode_tunnel_destination(const ss_addr_t *destination, char *header)
 {
@@ -1277,35 +1303,29 @@ tunnel_remote_for_client(EV_P_ server_ctx_t *server_ctx, struct sockaddr_storage
     return remote;
 }
 
-static remote_ctx_t *
-prepare_tunnel_request(EV_P_ server_ctx_t *server_ctx, struct sockaddr_storage *source,
-                       buffer_t *buf, const uint8_t *salt)
+static int
+encrypt_tunnel_request(server_ctx_t *server_ctx, buffer_t *buf, const uint8_t *packet_random)
 {
     if (verbose) {
         LOGI("[udp] server receive a packet");
     }
-    remote_ctx_t *remote = tunnel_remote_for_client(EV_A_ server_ctx, source);
-    if (remote == NULL) {
-        return NULL;
-    }
-
     size_t header_len = server_ctx->tunnel_header_len;
     memcpy(buf->data, server_ctx->tunnel_header, header_len);
     buf->len += header_len;
     size_t capacity = (size_t)buf_size + header_len;
     crypto_t *crypto = server_ctx->crypto;
-    int err = salt == NULL
+    int err = packet_random == NULL
               ? crypto->encrypt_all(buf, crypto->cipher, capacity)
-              : crypto->encrypt_all_with_salt(buf, crypto->cipher, capacity, salt);
+              : crypto->encrypt_all_with_random(buf, crypto->cipher, capacity, packet_random);
     if (err) {
-        return NULL;
+        return err;
     }
 
     if (verbose && buf->len > (size_t)packet_size) {
         LOGI("[udp] server_recv_sendto fragmentation, MTU at least be: " SSIZE_FMT,
              (ssize_t)(buf->len + PACKET_HEADER_SIZE));
     }
-    return remote;
+    return CRYPTO_OK;
 }
 
 #if defined(TUNNEL_UDP_BATCH_SIZE) && SS_TUNNEL_UDP_STAGE >= 5
@@ -1319,12 +1339,11 @@ receive_tunnel_requests(EV_P_ server_ctx_t *server_ctx)
         return 0;
     }
 
-    uint8_t salts[TUNNEL_UDP_BATCH_SIZE * MAX_KEY_LENGTH];
-    size_t salt_len = 0;
-    if (count > 0 && server_ctx->crypto->encrypt_all_with_salt != NULL) {
-        salt_len = server_ctx->crypto->cipher->key_len;
-        /* Each received datagram gets a separate slice. Unused salts are discarded. */
-        rand_bytes(salts, count * salt_len);
+    uint8_t random_bytes[TUNNEL_UDP_BATCH_SIZE * max(MAX_KEY_LENGTH, MAX_NONCE_LENGTH)];
+    size_t random_len = server_ctx->crypto->udp_random_len;
+    if (count > 0 && random_len > 0) {
+        /* Each received datagram gets a separate slice. */
+        rand_bytes(random_bytes, count * random_len);
     }
 
     struct iovec send_iov[TUNNEL_UDP_BATCH_SIZE];
@@ -1336,25 +1355,36 @@ receive_tunnel_requests(EV_P_ server_ctx_t *server_ctx)
             continue;
         }
         struct sockaddr_storage *source = &batch.sources[i];
-        if (pending_count > 0 && memcmp(&pending_remote->src_addr, source, sizeof(*source)) != 0) {
+        if (pending_remote != NULL && memcmp(&pending_remote->src_addr, source, sizeof(*source)) != 0) {
             /* Flush before a lookup for another client can evict this socket. */
-            send_tunnel_datagrams(pending_remote->fd, requests, pending_count);
+            if (pending_count > 0) {
+                send_tunnel_datagrams(pending_remote->fd, requests, pending_count);
+            }
             pending_count = 0;
+            pending_remote = NULL;
+        }
+
+        /* The lookup refreshes the idle timer once for this client's run. */
+        if (SS_TUNNEL_UDP_STAGE < 9 || pending_remote == NULL) {
+            pending_remote = tunnel_remote_for_client(EV_A_ server_ctx, source);
+        }
+        if (pending_remote == NULL) {
+            continue;
         }
 
         buffer_t *buf = &tunnel_request_buffers[i];
         buf->len = batch.messages[i].msg_len;
         buf->idx = 0;
-        const uint8_t *salt = salt_len == 0 ? NULL : salts + i * salt_len;
-        remote_ctx_t *remote = prepare_tunnel_request(EV_A_ server_ctx, source, buf, salt);
-        if (remote == NULL) {
+        const uint8_t *packet_random = random_len == 0 ? NULL : random_bytes + i * random_len;
+        if (encrypt_tunnel_request(server_ctx, buf, packet_random) != CRYPTO_OK) {
             continue;
         }
 
-        pending_remote = remote;
+        socklen_t peer_len;
+        const struct sockaddr *peer = tunnel_udp_peer(pending_remote, &peer_len);
         send_iov[pending_count] = (struct iovec){ .iov_base = buf->data, .iov_len = buf->len };
         requests[pending_count] = (struct mmsghdr){ .msg_hdr = {
-            .msg_name = (void *)server_ctx->remote_addr, .msg_namelen = server_ctx->remote_addr_len,
+            .msg_name = (void *)peer, .msg_namelen = peer_len,
             .msg_iov = &send_iov[pending_count], .msg_iovlen = 1
         } };
         pending_count++;
@@ -1389,9 +1419,13 @@ server_recv_cb(EV_P_ ev_io *w, int revents)
 
     buf->len = n;
     buf->idx = 0;
-    remote_ctx_t *remote = prepare_tunnel_request(EV_A_ server_ctx, &source, buf, NULL);
-    if (remote != NULL && sendto(remote->fd, buf->data, buf->len, 0,
-                                 server_ctx->remote_addr, server_ctx->remote_addr_len) < 0) {
+    remote_ctx_t *remote = tunnel_remote_for_client(EV_A_ server_ctx, &source);
+    if (remote == NULL || encrypt_tunnel_request(server_ctx, buf, NULL) != CRYPTO_OK) {
+        return;
+    }
+    socklen_t peer_len;
+    const struct sockaddr *peer = tunnel_udp_peer(remote, &peer_len);
+    if (sendto(remote->fd, buf->data, buf->len, 0, peer, peer_len) < 0) {
         ERROR("[udp] server_recv_sendto");
     }
 }

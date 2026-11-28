@@ -85,6 +85,9 @@ typedef struct remote_ctx {
     ev_timer watcher;
     int af;
     int fd;
+#if defined(MODULE_TUNNEL) && defined(__linux__) && SS_TUNNEL_UDP_STAGE >= 6
+    int connected;
+#endif
     struct sockaddr_storage src_addr;
 #ifdef MODULE_REMOTE
     struct sockaddr_storage dst_addr;

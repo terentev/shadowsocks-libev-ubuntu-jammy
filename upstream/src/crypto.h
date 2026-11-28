@@ -119,7 +119,8 @@ typedef struct crypto {
     cipher_t *cipher;
 
     int(*const encrypt_all) (buffer_t *, cipher_t *, size_t);
-    int(*const encrypt_all_with_salt) (buffer_t *, cipher_t *, size_t, const uint8_t *);
+    int(*const encrypt_all_with_random) (buffer_t *, cipher_t *, size_t, const uint8_t *);
+    size_t udp_random_len;
     int(*const decrypt_all) (buffer_t *, cipher_t *, size_t);
     int(*const encrypt) (buffer_t *, cipher_ctx_t *, size_t);
     int(*const decrypt) (buffer_t *, cipher_ctx_t *, size_t);

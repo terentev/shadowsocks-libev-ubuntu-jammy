@@ -10,10 +10,10 @@ project(${PROJECT_NAME} VERSION ${PROJECT_VERSION})
 
 include(GNUInstallDirs)
 
-set(SS_TUNNEL_UDP_STAGE "5" CACHE STRING "UDP optimization stage for ss-tunnel (3, 4, or 5)")
-set_property(CACHE SS_TUNNEL_UDP_STAGE PROPERTY STRINGS 3 4 5)
-if (NOT SS_TUNNEL_UDP_STAGE MATCHES "^[345]$")
-    message(FATAL_ERROR "SS_TUNNEL_UDP_STAGE must be 3, 4, or 5")
+set(SS_TUNNEL_UDP_STAGE "5" CACHE STRING "UDP optimization stage for ss-tunnel (3 through 9)")
+set_property(CACHE SS_TUNNEL_UDP_STAGE PROPERTY STRINGS 3 4 5 6 7 8 9)
+if (NOT SS_TUNNEL_UDP_STAGE MATCHES "^[3-9]$")
+    message(FATAL_ERROR "SS_TUNNEL_UDP_STAGE must be an integer from 3 through 9")
 endif ()
 
 # Compiler flags matching autotools
