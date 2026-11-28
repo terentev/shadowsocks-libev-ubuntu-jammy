@@ -19,6 +19,7 @@
 | [`v1`](versions/ss-tunnel-v1?raw=true) | Приём и отправка до 32 UDP-ответов за системный вызов | 32,06 | 38,68 | 34,77 |
 | [`v3`](versions/ss-tunnel-v3?raw=true) | Переиспользование UDP-буферов, быстрый доступ к последнему клиенту и готовый заголовок назначения | 34,18 | 37,34 | 35,36 |
 | [`v2`](versions/ss-tunnel-v2?raw=true) | `v1` с переиспользованием буферов UDP-запросов и ответов | 32,89 | 38,86 | 35,58 |
+| [Ubuntu Ports](https://packages.ubuntu.com/jammy/shadowsocks-libev) | Пакет `shadowsocks-libev` из Ubuntu 22.04 LTS (Jammy arm64) | 37,00 | 41,37 | 38,14 |
 | [Исходная `v3.3.6`](https://github.com/terentev/shadowsocks-libev-ubuntu-jammy/releases/tag/jammy-arm64-v3.3.6) | Исходная сборка `shadowsocks-c` для Jammy arm64 | 37,04 | 40,74 | 38,51 |
 
 ## Проверьте систему
