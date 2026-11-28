@@ -78,7 +78,7 @@
 #define SS_TUNNEL_UDP_STAGE 5
 #endif
 
-#if defined(MODULE_TUNNEL) && SS_TUNNEL_UDP_STAGE == 10
+#if defined(MODULE_TUNNEL) && SS_TUNNEL_UDP_STAGE >= 10
 #include "stream.h"
 #endif
 
@@ -794,11 +794,11 @@ void convert_ipv4_mapped_ipv6(struct sockaddr_storage* addr) {
 #ifdef MODULE_LOCAL
 static int
 decode_remote_response(server_ctx_t *server_ctx, buffer_t *buf,
-                       struct sockaddr_storage *src_addr, struct sockaddr_storage *dst_addr)
+                       const struct sockaddr *src_addr, struct sockaddr_storage *dst_addr)
 {
     if (server_ctx->crypto->decrypt_all(buf, server_ctx->crypto->cipher, buf_size)) {
         LOGE("failed to handshake with %s: %s",
-             get_addr_str((struct sockaddr *)src_addr, false), "suspicious UDP packet");
+             get_addr_str(src_addr, false), "suspicious UDP packet");
         return 0;
     }
 
@@ -841,11 +841,29 @@ struct tunnel_datagrams {
     struct sockaddr_storage sources[TUNNEL_UDP_BATCH_SIZE];
 };
 
+static int recvmmsg_supported = 1;
+
 /* Return -1 only when the caller should use recvfrom instead. */
+static int
+receive_tunnel_messages(int fd, struct mmsghdr *messages)
+{
+    int count = recvmmsg(fd, messages, TUNNEL_UDP_BATCH_SIZE, MSG_DONTWAIT, NULL);
+    if (count >= 0) {
+        return count;
+    }
+    if (errno == ENOSYS) {
+        recvmmsg_supported = 0;
+        return -1;
+    }
+    if (errno != EAGAIN && errno != EINTR) {
+        ERROR("[udp] recvmmsg");
+    }
+    return 0;
+}
+
 static int
 receive_tunnel_datagrams(int fd, buffer_t *buffers, struct tunnel_datagrams *batch, size_t headroom)
 {
-    static int recvmmsg_supported = 1;
     if (!recvmmsg_supported) {
         return -1;
     }
@@ -861,19 +879,37 @@ receive_tunnel_datagrams(int fd, buffer_t *buffers, struct tunnel_datagrams *bat
         } };
     }
 
-    int count = recvmmsg(fd, batch->messages, TUNNEL_UDP_BATCH_SIZE, MSG_DONTWAIT, NULL);
-    if (count >= 0) {
-        return count;
-    }
-    if (errno == ENOSYS) {
-        recvmmsg_supported = 0;
+    return receive_tunnel_messages(fd, batch->messages);
+}
+
+#if SS_TUNNEL_UDP_STAGE >= 11
+/* Connected sockets only receive from their configured peer. */
+static struct {
+    struct mmsghdr messages[TUNNEL_UDP_BATCH_SIZE];
+    struct iovec iov[TUNNEL_UDP_BATCH_SIZE];
+} connected_replies;
+
+static int
+receive_connected_replies(int fd)
+{
+    if (!recvmmsg_supported) {
         return -1;
     }
-    if (errno != EAGAIN && errno != EINTR) {
-        ERROR("[udp] recvmmsg");
+
+    if (connected_replies.messages[0].msg_hdr.msg_iov == NULL ||
+        connected_replies.iov[0].iov_len != (size_t)buf_size) {
+        for (int i = 0; i < TUNNEL_UDP_BATCH_SIZE; i++) {
+            buffer_t *buf = &tunnel_reply_buffers[i];
+            reserve_tunnel_buffer(buf, buf_size);
+            connected_replies.iov[i] = (struct iovec){ .iov_base = buf->data, .iov_len = buf_size };
+            connected_replies.messages[i] = (struct mmsghdr){ .msg_hdr = {
+                .msg_iov = &connected_replies.iov[i], .msg_iovlen = 1
+            } };
+        }
     }
-    return 0;
+    return receive_tunnel_messages(fd, connected_replies.messages);
 }
+#endif
 
 static int
 send_tunnel_datagrams(int fd, struct mmsghdr *messages, int count)
@@ -910,12 +946,24 @@ static int
 receive_tunnel_replies(EV_P_ remote_ctx_t *remote_ctx)
 {
     struct tunnel_datagrams batch;
-    int count = receive_tunnel_datagrams(remote_ctx->fd, tunnel_reply_buffers, &batch, 0);
+    struct mmsghdr *messages = batch.messages;
+    server_ctx_t *server_ctx = remote_ctx->server_ctx;
+    const struct sockaddr *peer = NULL;
+    int count;
+#if SS_TUNNEL_UDP_STAGE >= 11
+    if (remote_ctx->connected) {
+        messages = connected_replies.messages;
+        peer = server_ctx->remote_addr;
+        count = receive_connected_replies(remote_ctx->fd);
+    } else
+#endif
+    {
+        count = receive_tunnel_datagrams(remote_ctx->fd, tunnel_reply_buffers, &batch, 0);
+    }
     if (count < 0) {
         return 0;
     }
 
-    server_ctx_t *server_ctx = remote_ctx->server_ctx;
     struct sockaddr *client_addr = (struct sockaddr *)&remote_ctx->src_addr;
     socklen_t client_addr_len = get_sockaddr_len(client_addr);
     struct iovec send_iov[TUNNEL_UDP_BATCH_SIZE];
@@ -923,19 +971,25 @@ receive_tunnel_replies(EV_P_ remote_ctx_t *remote_ctx)
     int reply_count = 0;
     for (int i = 0; i < count; i++) {
         buffer_t *buf = &tunnel_reply_buffers[i];
-        if (batch.messages[i].msg_hdr.msg_flags & MSG_TRUNC) {
+        if (messages[i].msg_hdr.msg_flags & MSG_TRUNC) {
             continue;
         }
         if (verbose) {
             LOGI("[udp] remote receive a packet");
         }
-        buf->len = batch.messages[i].msg_len;
+        buf->len = messages[i].msg_len;
         buf->idx = 0;
         if (verbose && buf->len > (size_t)packet_size) {
             LOGI("[udp] remote_recv_recvmmsg fragmentation, MTU at least be: " SSIZE_FMT,
                  (ssize_t)(buf->len + PACKET_HEADER_SIZE));
         }
-        int len = decode_remote_response(server_ctx, buf, &batch.sources[i], NULL);
+        const struct sockaddr *src = peer != NULL ? peer : (struct sockaddr *)&batch.sources[i];
+        int len = decode_remote_response(server_ctx, buf, src, NULL);
+#if SS_TUNNEL_UDP_STAGE >= 11
+        /* Decryption can swap storage, even when the decoded header is invalid.
+         * Both receive paths use these buffers. */
+        connected_replies.iov[i].iov_base = buf->data;
+#endif
         if (len == 0) {
             continue;
         }
@@ -991,7 +1045,15 @@ remote_recv_cb(EV_P_ ev_io *w, int revents)
 
     struct sockaddr_storage src_addr;
     socklen_t src_addr_len = sizeof(struct sockaddr_storage);
-    memset(&src_addr, 0, src_addr_len);
+    struct sockaddr *source = (struct sockaddr *)&src_addr;
+#if defined(MODULE_TUNNEL) && defined(__linux__) && SS_TUNNEL_UDP_STAGE >= 11
+    if (remote_ctx->connected) {
+        source = NULL;
+    }
+#endif
+    if (source != NULL) {
+        memset(&src_addr, 0, src_addr_len);
+    }
 
 #ifdef MODULE_TUNNEL
     buffer_t *buf = &tunnel_single_reply_buffer;
@@ -1003,7 +1065,7 @@ remote_recv_cb(EV_P_ ev_io *w, int revents)
 #endif
 
     // recv
-    r = recvfrom(remote_ctx->fd, buf->data, buf_size, 0, (struct sockaddr *)&src_addr, &src_addr_len);
+    r = recvfrom(remote_ctx->fd, buf->data, buf_size, 0, source, source != NULL ? &src_addr_len : NULL);
 
     if (r == -1) {
         // error on recv
@@ -1020,12 +1082,13 @@ remote_recv_cb(EV_P_ ev_io *w, int revents)
     size_t payload_offset = 0;
 
 #ifdef MODULE_LOCAL
+    const struct sockaddr *peer = source != NULL ? source : server_ctx->remote_addr;
 #ifdef MODULE_REDIR
     struct sockaddr_storage dst_addr;
     memset(&dst_addr, 0, sizeof(struct sockaddr_storage));
-    int len = decode_remote_response(server_ctx, buf, &src_addr, &dst_addr);
+    int len = decode_remote_response(server_ctx, buf, peer, &dst_addr);
 #else
-    int len = decode_remote_response(server_ctx, buf, &src_addr, NULL);
+    int len = decode_remote_response(server_ctx, buf, peer, NULL);
 #endif
 
     if (len == 0) {
@@ -1307,7 +1370,7 @@ tunnel_remote_for_client(EV_P_ server_ctx_t *server_ctx, struct sockaddr_storage
     return remote;
 }
 
-#if SS_TUNNEL_UDP_STAGE == 10
+#if SS_TUNNEL_UDP_STAGE >= 10
 static const uint8_t *
 tunnel_single_packet_iv(const crypto_t *crypto)
 {
@@ -1369,7 +1432,7 @@ receive_tunnel_requests(EV_P_ server_ctx_t *server_ctx)
     uint8_t random_bytes[TUNNEL_UDP_BATCH_SIZE * max(MAX_KEY_LENGTH, MAX_NONCE_LENGTH)];
     size_t random_len = server_ctx->crypto->udp_random_len;
     const uint8_t *packet_randomness = NULL;
-#if SS_TUNNEL_UDP_STAGE == 10
+#if SS_TUNNEL_UDP_STAGE >= 10
     if (count == 1) {
         packet_randomness = tunnel_single_packet_iv(server_ctx->crypto);
     }
@@ -1458,7 +1521,7 @@ server_recv_cb(EV_P_ ev_io *w, int revents)
         return;
     }
     const uint8_t *packet_random = NULL;
-#if SS_TUNNEL_UDP_STAGE == 10
+#if SS_TUNNEL_UDP_STAGE >= 10
     packet_random = tunnel_single_packet_iv(server_ctx->crypto);
 #endif
     if (encrypt_tunnel_request(server_ctx, buf, packet_random) != CRYPTO_OK) {
@@ -1930,6 +1993,9 @@ free_udprelay()
     release_tunnel_buffer(&tunnel_single_reply_buffer);
 #endif
 #ifdef TUNNEL_UDP_BATCH_SIZE
+#if SS_TUNNEL_UDP_STAGE >= 11
+    memset(&connected_replies, 0, sizeof(connected_replies));
+#endif
     for (int i = 0; i < TUNNEL_UDP_BATCH_SIZE; i++) {
         release_tunnel_buffer(&tunnel_reply_buffers[i]);
 #if SS_TUNNEL_UDP_STAGE >= 5
